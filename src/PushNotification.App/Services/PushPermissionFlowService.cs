@@ -95,17 +95,16 @@ public sealed class PushPermissionFlowService : IPushPermissionFlowService
     }
 
     /// <summary>
-    /// Shows the customisable soft prompt page modally and waits for the user's answer.
-    /// Returns true only when the user taps Yes. Dismissing the page (scrim tap) is a No.
+    /// Pushes the customisable prompt page and waits for the user's answer. Returns true only
+    /// when the user taps Yes. The page dismisses itself once answered, so the caller does not
+    /// pop: a pop here would remove the host page if the user had already navigated back.
     /// </summary>
     private static async Task<bool> ShowSoftPromptAsync(Page page)
     {
         var prompt = new NotificationSoftPromptPage();
-        await MainThread.InvokeOnMainThreadAsync(() => page.Navigation.PushModalAsync(prompt)).ConfigureAwait(true);
 
-        var agrees = await prompt.Result.ConfigureAwait(true);
+        await MainThread.InvokeOnMainThreadAsync(() => page.Navigation.PushAsync(prompt)).ConfigureAwait(true);
 
-        await MainThread.InvokeOnMainThreadAsync(() => page.Navigation.PopModalAsync()).ConfigureAwait(true);
-        return agrees;
+        return await prompt.Result.ConfigureAwait(true);
     }
 }

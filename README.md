@@ -25,9 +25,10 @@ method-level reference of every type, member, binding and process, see
 
 ## What the sample shows
 
-- A guided permission flow started from the Home screen: a customisable soft prompt page
+- A guided permission flow started from the Home screen: a customisable prompt page
   (title "Notification Request", message "Allow Bansoft to send notification for updates",
-  with Yes and No buttons) asks the user to allow notifications, the operating system dialog
+  with Yes and No buttons) is pushed as a normal page and asks the user to allow
+  notifications, the operating system dialog
   appears only after the user taps Yes, and the notification preference view opens as a popup
   once the permission is granted.
 - FCM registration and message handling on Android, including the runtime
@@ -52,7 +53,7 @@ src/PushNotification.App/
     Preferences/            Topic opt-in persistence and subscription sync
     DeviceInfoProvider.cs   Builds the installation snapshot
     PushRegistrationCoordinator.cs
-    PushPermissionFlowService.cs  Soft prompt -> OS prompt -> preference popup
+    PushPermissionFlowService.cs  Prompt page -> OS prompt -> preference popup
   ViewModels/               MVVM view models
   Views/                    Home, Notification preferences (shared view, tab host and popup),
                             Device info pages
@@ -130,8 +131,8 @@ overridden with an environment variable prefixed with `PUSH_`, for example
 1. `MauiProgram` registers the shared services and, per platform, the push and permission
    implementations.
 2. Tapping "Enable notifications" on the Home screen runs `PushPermissionFlowService`. It
-   shows a customisable soft prompt page (`NotificationSoftPromptPage`) with Yes and No
-   buttons. Only when the user taps Yes does it call
+   shows a customisable prompt page (`NotificationSoftPromptPage`) with Yes and No
+   buttons, pushed onto the navigation stack. Only when the user taps Yes does it call
    `INotificationPermissionService.RequestAsync` to show the operating system dialog. Once
    permission is granted it registers the device and opens the notification preference view
    as a popup.

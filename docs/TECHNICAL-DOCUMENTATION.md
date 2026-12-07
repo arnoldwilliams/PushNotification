@@ -40,7 +40,7 @@ mobile app on iOS and Android:
 The app also provides:
 
 - A **guided permission flow** started from a button on the Home screen. The app first
-  shows an in-app soft prompt explaining why notifications are useful; only when the user
+  shows an in-app prompt page explaining why notifications are useful; only when the user
   agrees does it show the operating system permission dialog. When the user allows the OS
   permission the notification preference view opens as a popup.
 - A **notification preference screen** where the user opts in or out of six notification
@@ -63,7 +63,7 @@ The app also provides:
    does not block saving the user's local choice.
 4. **Desktop targets stay runnable.** Windows and Mac Catalyst register fallback
    implementations so the shared UI compiles and runs everywhere.
-5. **Permission is asked in context.** The soft prompt is shown before the OS dialog so the
+5. **Permission is asked in context.** The prompt page is shown before the OS dialog so the
    user understands the value first, which is the pattern Apple and Google recommend. The OS
    dialog is only shown after the user agrees, and the preference popup follows a grant.
 
@@ -99,7 +99,7 @@ src/PushNotification.App/
     IDeviceInfoProvider.cs                   Device metadata contract
     DeviceInfoProvider.cs                    MAUI Essentials implementation
     PushRegistrationCoordinator.cs           Lifecycle orchestration
-    PushPermissionFlowService.cs             Soft prompt -> OS prompt -> preference popup
+    PushPermissionFlowService.cs             Prompt page -> OS prompt -> preference popup
     Api/
       IDeviceRegistrationService.cs          Backend contract
       DummyDeviceRegistrationService.cs      Logging implementation
@@ -119,7 +119,7 @@ src/PushNotification.App/
     DeviceInfoViewModel.cs                   Device screen logic + DeviceInfoRow
   Views/
     HomePage.xaml / .xaml.cs
-    NotificationSoftPromptPage.xaml / .xaml.cs         Customisable soft prompt popup
+    NotificationSoftPromptPage.xaml / .xaml.cs         Customisable prompt page
     NotificationPreferencesView.xaml / .xaml.cs       Shared preference view
     NotificationPreferencesPage.xaml / .xaml.cs       Preferences tab host
     NotificationPreferencesPopupPage.xaml / .xaml.cs  Preference popup
@@ -415,8 +415,8 @@ Enum describing how the guided permission flow finished:
 
 | Value | Meaning |
 | --- | --- |
-| `Unavailable` | No visible page was available to host the soft prompt |
-| `SoftPromptDeclined` | The user declined the soft prompt or dismissed it; the OS was never prompted |
+| `Unavailable` | No visible page was available to host the prompt page |
+| `SoftPromptDeclined` | The user declined the prompt page or dismissed it; the OS was never prompted |
 | `OsPermissionDenied` | The operating system dialog reported a denial |
 | `OsPermissionGranted` | The user allowed the OS permission; preferences may be shown |
 
@@ -836,11 +836,11 @@ the OS dialog is only shown after the user has agreed in the app.
   — the single entry point. It:
   1. Resolves the visible page. When there is none it returns
      `PushPermissionOutcome.Unavailable` without prompting.
-  2. Shows the customisable soft prompt page
+  2. Shows the customisable prompt page
      (`NotificationSoftPromptPage`, default title "Notification Request" and message
      "Allow Bansoft to send notification for updates", with Yes / No buttons) by pushing it
-     modally and awaiting its `Result`. A No, a scrim tap or a back press returns
-     `PushPermissionOutcome.SoftPromptDeclined` and the OS is never asked.
+     onto the navigation stack and awaiting its `Result`. A No, a back press or any other
+     dismissal returns `PushPermissionOutcome.SoftPromptDeclined` and the OS is never asked.
   3. Calls `INotificationPermissionService.RequestAsync()`, which shows the operating system
      dialog. A non-granted status returns `PushPermissionOutcome.OsPermissionDenied`.
   4. On a grant, calls `IPushRegistrationCoordinator.RegisterAsync(requestPermission: false)`
@@ -851,7 +851,7 @@ the OS dialog is only shown after the user has agreed in the app.
      registration result.
 
 The service keeps the OS dialog behind an explicit user agreement, which is the behavior
-both Apple and Google recommend. It also means a user who declines the soft prompt is not
+both Apple and Google recommend. It also means a user who declines the prompt page is not
 counted as an OS-level denial, so the OS dialog can still be shown later.
 
 ### 6.14 `INotificationPreferencesDialogService` / `NotificationPreferencesDialogService`
@@ -1145,7 +1145,7 @@ resolved from DI. `Title="Push Notification Sample"`.
 
 - Header stack: title, a bordered card showing `PermissionStatus` and `DeviceToken`
   (truncated to two lines), an "Enable notifications" button bound to
-  `RequestPermissionCommand` (which starts the guided soft prompt flow), and a
+  `RequestPermissionCommand` (which starts the guided permission flow), and a
   "Refresh status" button bound to `RefreshCommand`.
 - A `CollectionView` bound to `ReceivedMessages` with an empty view reading
   "No messages received yet." Each item shows title, body and a `ReceivedAtUtc` timestamp.
@@ -1155,31 +1155,41 @@ Code-behind resolves `HomeViewModel` from DI, sets `BindingContext`, and calls
 
 ### 9.3 `NotificationSoftPromptPage.xaml`
 
-The customisable soft prompt shown before the operating system permission dialog. It is a
-modal `ContentPage` with a transparent background and a scrim `BoxView` that dismisses the
-prompt (as a No) when tapped. Inside a rounded `Border` card (capped at 480 wide) there is a
-`VerticalStackLayout` with:
+The customisable prompt shown before the operating system permission dialog. It is a normal
+`ContentPage` pushed onto the navigation stack, so it gets the platform navigation bar with
+the title and the standard back affordance. A `ScrollView` holds a
+`VerticalStackLayout` (24 padding, capped at 560 wide) with:
 
-- `TitleLabel` — the prompt title, default "Notification Request".
 - `MessageLabel` — the prompt message, default
   "Allow Bansoft to send notification for updates".
-- A two-column button grid: `DeclineButton` ("No") and `AcceptButton` ("Yes").
+- A secondary line explaining that topics can be changed later in the notification
+  preferences.
+- `AcceptButton` ("Yes") and `DeclineButton` ("No"), stacked full width.
 
-Because it is a real page, the wording, styling, buttons and layout can be customised freely
-without touching the permission flow. The constructor accepts optional `title`, `message`,
-`acceptText` and `declineText` arguments, so the same page can be reused for any
-confirmation.
+The page title comes from the `Title` property (default "Notification Request"), so it is
+customisable in the same way as the body. Because it is a real page, the wording, styling,
+buttons and layout can be customised freely without touching the permission flow. The
+constructor accepts optional `title`, `message`, `acceptText` and `declineText` arguments, so
+the same page can be reused for any confirmation.
 
 Code-behind:
 
 - `private readonly TaskCompletionSource<bool> _completion` — completed once when the user
   answers.
 - `Task<bool> Result` — the caller awaits this. `true` for Yes, `false` for No.
-- `OnAcceptClicked` / `OnDeclineClicked` — set the result to `true` / `false`.
-- `OnBackButtonPressed()` — sets the result to `false` so a back gesture never hangs the
-  flow.
+- `OnAcceptClicked` / `OnDeclineClicked` — call `Complete(true)` / `Complete(false)`.
+- `Complete` — guards with an `_answered` flag so only the first answer wins. It pops the
+  page when it is still on the stack and completes the result once the pop finishes, so the
+  next step of the flow never appears over a page that is still animating out.
+- `OnBackButtonPressed()` — returns `true` after completing with `false`. Returning `true` is
+  required: `Complete` already pops, and letting the base implementation pop as well would
+  remove the host page too.
+- `OnDisappearing()` — completes with `false` if the page is left without an answer, which
+  covers dismissal routes that never raise `OnBackButtonPressed` (an iOS swipe back, for
+  example).
 
-The page does not dismiss itself; the caller pops the modal after awaiting `Result`.
+The page dismisses itself. The caller must not pop it: if the user had already navigated
+back, a caller-side pop would remove the host page.
 
 ### 9.4 `NotificationPreferencesView.xaml`
 
@@ -1261,10 +1271,10 @@ User taps "Enable notifications" (HomePage)
   -> HomeViewModel.RequestPermissionAsync
        -> PushPermissionFlowService.RequestPermissionWithSoftPromptAsync(showPreferencesOnGrant: true)
             1. resolve the visible page; none -> PushPermissionOutcome.Unavailable
-            2. soft prompt: PushModalAsync(NotificationSoftPromptPage)
+            2. prompt page: PushAsync(NotificationSoftPromptPage)
                  default title "Notification Request", message
                  "Allow Bansoft to send notification for updates", Yes / No buttons
-                 "No" / scrim tap / back -> PushPermissionOutcome.SoftPromptDeclined (OS never asked)
+                 "No" / back / dismissed -> PushPermissionOutcome.SoftPromptDeclined (OS never asked)
             3. user agreed -> INotificationPermissionService.RequestAsync
                  Android: Platform.CurrentActivity + ActivityCompat.RequestPermissions
                           -> MainActivity.OnRequestPermissionsResult

@@ -99,7 +99,7 @@ src/PushNotification.App/
     HomePage.xaml / .xaml.cs                            Home tab
     NotificationPreferencesView.xaml / .xaml.cs         Shared preference view
     NotificationPreferencesPage.xaml / .xaml.cs         Preferences tab host
-    NotificationSoftPromptPage.xaml / .xaml.cs         Customisable soft prompt popup
+    NotificationSoftPromptPage.xaml / .xaml.cs         Customisable prompt page
     NotificationPreferencesPopupPage.xaml / .xaml.cs    Preference popup
     NotificationPreferencesDialogService.cs             Popup presenter
     DeviceInfoPage.xaml / .xaml.cs                      Device tab
@@ -412,8 +412,8 @@ Runtime provider configuration passed to `IPushNotificationService.InitializeAsy
 
 | Value | Number | Meaning |
 | --- | --- | --- |
-| `Unavailable` | 0 | No visible page to host the soft prompt |
-| `SoftPromptDeclined` | 1 | User declined or dismissed the soft prompt; OS not prompted |
+| `Unavailable` | 0 | No visible page to host the prompt page |
+| `SoftPromptDeclined` | 1 | User declined or dismissed the prompt page; OS not prompted |
 | `OsPermissionDenied` | 2 | OS dialog reported a denial |
 | `OsPermissionGranted` | 3 | User allowed; preferences may be shown |
 
@@ -777,13 +777,13 @@ Stores the four dependencies.
 
 #### `private static async Task<bool> ShowSoftPromptAsync(Page page)`
 
-1. `prompt = new NotificationSoftPromptPage()` — the customisable popup page.
-2. `await MainThread.InvokeOnMainThreadAsync(() => page.Navigation.PushModalAsync(prompt))`.
-3. `agrees = await prompt.Result` — waits for Yes / No.
-4. `await MainThread.InvokeOnMainThreadAsync(() => page.Navigation.PopModalAsync())`.
-5. Returns `agrees`.
+1. `prompt = new NotificationSoftPromptPage()` — the customisable prompt page.
+2. `await MainThread.InvokeOnMainThreadAsync(() => page.Navigation.PushAsync(prompt))`.
+3. Returns `await prompt.Result` — waits for Yes / No.
 
-Returns `true` only for Yes. A No tap, a scrim tap or a back press all resolve to `false`.
+Returns `true` only for Yes. A No tap, a back press or any other dismissal all resolve to
+`false`. The page pops itself; the caller does not, so a user who already navigated back does
+not cost the host page.
 
 ### 7.10 `INotificationPreferencesDialogService` / `NotificationPreferencesDialogService`
 
@@ -1179,16 +1179,15 @@ Code-behind: constructor takes `HomeViewModel`, sets `BindingContext`; `OnAppear
 
 ### 10.2 `NotificationSoftPromptPage` (`Views/NotificationSoftPromptPage.xaml`, `.xaml.cs`)
 
-The customisable soft prompt shown before the operating system permission dialog.
-`BackgroundColor="Transparent"`, `Shell.NavBarIsVisible="False"`.
+The customisable prompt shown before the operating system permission dialog. It is a normal
+`ContentPage` pushed onto the navigation stack, with `Title` defaulting to "Notification
+Request".
 
-- A scrim `BoxView` (`Color="#99000000"`) with a `TapGestureRecognizer` bound to
-  `OnDeclineClicked` — tapping outside the card is a No.
-- A rounded `Border` (`MaximumWidthRequest="480"`) containing a `VerticalStackLayout` with
-  `Padding="20"` and `Spacing="16"`:
-  - `TitleLabel` — default text "Notification Request", bold, size 20.
-  - `MessageLabel` — default text "Allow Bansoft to send notification for updates", size 14.
-  - A two-column grid with `DeclineButton` ("No") and `AcceptButton` ("Yes").
+- A `ScrollView` containing a `VerticalStackLayout` with `Padding="24"`, `Spacing="20"` and
+  `MaximumWidthRequest="560"`:
+  - `MessageLabel` — default text "Allow Bansoft to send notification for updates", size 16.
+  - A secondary line about changing topics later in the notification preferences.
+  - `AcceptButton` ("Yes") and `DeclineButton` ("No"), stacked full width.
 
 Code-behind members:
 
@@ -1197,12 +1196,16 @@ Code-behind members:
 | `_completion` | `private readonly TaskCompletionSource<bool>` | `RunContinuationsAsynchronously` |
 | Constructor | `NotificationSoftPromptPage(string title = "Notification Request", string message = "Allow Bansoft to send notification for updates", string acceptText = "Yes", string declineText = "No")` | `InitializeComponent()`, then assigns each label/button text |
 | `Result` | `Task<bool> { get; }` | `_completion.Task`; `true` for Yes |
-| `OnBackButtonPressed` | `protected override bool OnBackButtonPressed()` | Sets the result to `false`, then calls base |
-| `OnAcceptClicked` | `private void OnAcceptClicked(object?, EventArgs)` | `_completion.TrySetResult(true)` |
-| `OnDeclineClicked` | `private void OnDeclineClicked(object?, EventArgs)` | `_completion.TrySetResult(false)` |
+| `_answered` | `private bool` | First answer wins; later answers are ignored |
+| `Complete` | `private void Complete(bool accepted)` | First answer wins; pops the page if it is on the stack, then completes the result |
+| `OnBackButtonPressed` | `protected override bool OnBackButtonPressed()` | `Complete(false)`, returns `true` (base must not also pop) |
+| `OnDisappearing` | `protected override void OnDisappearing()` | Completes with `false` if left unanswered (e.g. an iOS swipe back) |
+| `OnAcceptClicked` | `private void OnAcceptClicked(object?, EventArgs)` | `Complete(true)` |
+| `OnDeclineClicked` | `private void OnDeclineClicked(object?, EventArgs)` | `Complete(false)` |
 
-The page does not dismiss itself; the caller pops the modal after awaiting `Result`. The
-optional constructor arguments let the same page render any two-button confirmation.
+The page dismisses itself; the caller must not pop it. If the user had already navigated back,
+a caller-side pop would remove the host page. The optional constructor arguments let the same
+page render any two-button confirmation.
 
 ### 10.3 `NotificationPreferencesView` (`Views/NotificationPreferencesView.xaml`, `.xaml.cs`)
 
@@ -1306,10 +1309,10 @@ User taps "Enable notifications" (HomePage)
   -> HomeViewModel.RequestPermissionAsync
        -> PushPermissionFlowService.RequestPermissionWithSoftPromptAsync(showPreferencesOnGrant: true)
             1. resolve the visible page; none -> PushPermissionOutcome.Unavailable
-            2. soft prompt: PushModalAsync(NotificationSoftPromptPage)
+            2. prompt page: PushAsync(NotificationSoftPromptPage)
                  default title "Notification Request", message
                  "Allow Bansoft to send notification for updates", Yes / No buttons
-                 "No" / scrim tap / back -> PushPermissionOutcome.SoftPromptDeclined (OS never asked)
+                 "No" / back / dismissed -> PushPermissionOutcome.SoftPromptDeclined (OS never asked)
             3. user agreed -> INotificationPermissionService.RequestAsync
                  Android: Platform.CurrentActivity + ActivityCompat.RequestPermissions
                           -> MainActivity.OnRequestPermissionsResult
@@ -1524,7 +1527,7 @@ in the `#else` branch of `RegisterPlatformServices` with real implementations.
 Populate `DeviceRegistrationRequest.UserId` from the signed-in user before registering, and
 send an authorization header from the real `IDeviceRegistrationService`.
 
-### 13.5 Customising the soft prompt
+### 13.5 Customising the prompt page
 
 `NotificationSoftPromptPage` is a real page, so its wording, styling, buttons and layout can
 be changed freely without touching the permission flow. Pass a different `title`, `message`,
@@ -1652,7 +1655,7 @@ Alphabetical index of the notable members and where they are defined.
 | `NotificationPreferencesView` | class | `Views/NotificationPreferencesView.xaml.cs` |
 | `NotificationPreferencesViewModel` | class | `ViewModels/NotificationPreferencesViewModel.cs` |
 | `NotificationSoftPromptPage` | class | `Views/NotificationSoftPromptPage.xaml.cs` |
-| `OnAcceptClicked` / `OnDeclineClicked` / `OnBackButtonPressed` | event handlers / override | `Views/NotificationSoftPromptPage.xaml.cs` |
+| `OnAcceptClicked` / `OnDeclineClicked` / `Complete` / `OnBackButtonPressed` / `OnDisappearing` | event handlers / methods | `Views/NotificationSoftPromptPage.xaml.cs` |
 | `OnCloseClicked` / `OnCloseRequested` / `OnScrimTapped` | event handlers | preference views |
 | `OnItemToggled` | private method | `ViewModels/NotificationPreferencesViewModel.cs` |
 | `OnMessageReceived` | event handler | push services and `HomeViewModel` |
