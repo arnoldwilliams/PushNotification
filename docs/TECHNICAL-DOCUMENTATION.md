@@ -119,7 +119,10 @@ src/PushNotification.App/
     DeviceInfoViewModel.cs                   Device screen logic + DeviceInfoRow
   Views/
     HomePage.xaml / .xaml.cs
-    NotificationSoftPromptPage.xaml / .xaml.cs         Customisable prompt page
+    NotificationPromptView.xaml / .xaml.cs             Shared prompt view
+    NotificationPromptPage.xaml / .xaml.cs             Prompt as a page
+    NotificationPromptPopup.cs                         Prompt as a popup
+    NotificationPromptPresenter.cs                     Chooses the presentation
     NotificationPreferencesView.xaml / .xaml.cs       Shared preference view
     NotificationPreferencesPage.xaml / .xaml.cs       Preferences tab host
     NotificationPreferencesPopupPage.xaml / .xaml.cs  Preference popup
@@ -836,11 +839,12 @@ the OS dialog is only shown after the user has agreed in the app.
   — the single entry point. It:
   1. Resolves the visible page. When there is none it returns
      `PushPermissionOutcome.Unavailable` without prompting.
-  2. Shows the customisable prompt page
-     (`NotificationSoftPromptPage`, default title "Notification Request" and message
-     "Allow Bansoft to send notification for updates", with Yes / No buttons) by pushing it
-     onto the navigation stack and awaiting its `Result`. A No, a back press or any other
-     dismissal returns `PushPermissionOutcome.SoftPromptDeclined` and the OS is never asked.
+  2. Shows the customisable prompt
+     (`NotificationPromptView` hosted by `NotificationPromptPage`, default title
+     "Notification Request" and message "Allow Bansoft to send notification for updates",
+     with Yes / No buttons) by pushing it onto the navigation stack and awaiting its
+     `Result`. A No, a back press or any other dismissal returns
+     `PushPermissionOutcome.SoftPromptDeclined` and the OS is never asked.
   3. Calls `INotificationPermissionService.RequestAsync()`, which shows the operating system
      dialog. A non-granted status returns `PushPermissionOutcome.OsPermissionDenied`.
   4. On a grant, calls `IPushRegistrationCoordinator.RegisterAsync(requestPermission: false)`
@@ -1153,12 +1157,14 @@ resolved from DI. `Title="Push Notification Sample"`.
 Code-behind resolves `HomeViewModel` from DI, sets `BindingContext`, and calls
 `LoadAsync()` from `OnAppearing`.
 
-### 9.3 `NotificationSoftPromptPage.xaml`
+### 9.3 `NotificationPromptView.xaml` — the prompt, defined once
 
-The customisable prompt shown before the operating system permission dialog. It is a normal
-`ContentPage` pushed onto the navigation stack, so it gets the platform navigation bar with
-the title and the standard back affordance. A `ScrollView` holds a
-`VerticalStackLayout` (24 padding, capped at 560 wide) with:
+The prompt shown before the operating system permission dialog is a `ContentView`, not a
+page. The same view is hosted two ways: as a full page and as a CommunityToolkit popup. This
+keeps the two presentations identical — there is one message label, one Yes button and one
+No button, so they cannot drift apart.
+
+The layout is a `VerticalStackLayout` (24 padding, capped at 560 wide) with:
 
 - `MessageLabel` — the prompt message, default
   "Allow Bansoft to send notification for updates".
@@ -1166,30 +1172,84 @@ the title and the standard back affordance. A `ScrollView` holds a
   preferences.
 - `AcceptButton` ("Yes") and `DeclineButton` ("No"), stacked full width.
 
-The page title comes from the `Title` property (default "Notification Request"), so it is
-customisable in the same way as the body. Because it is a real page, the wording, styling,
-buttons and layout can be customised freely without touching the permission flow. The
-constructor accepts optional `title`, `message`, `acceptText` and `declineText` arguments, so
-the same page can be reused for any confirmation.
-
 Code-behind:
 
-- `private readonly TaskCompletionSource<bool> _completion` — completed once when the user
-  answers.
+- `private readonly TaskCompletionSource<bool> _completion` — completed once when the answer
+  is recorded.
+- `private bool? _answer` — the recorded answer; the first one wins.
 - `Task<bool> Result` — the caller awaits this. `true` for Yes, `false` for No.
-- `OnAcceptClicked` / `OnDeclineClicked` — call `Complete(true)` / `Complete(false)`.
-- `Complete` — guards with an `_answered` flag so only the first answer wins. It pops the
-  page when it is still on the stack and completes the result once the pop finishes, so the
-  next step of the flow never appears over a page that is still animating out.
-- `OnBackButtonPressed()` — returns `true` after completing with `false`. Returning `true` is
-  required: `Complete` already pops, and letting the base implementation pop as well would
+- `event EventHandler<bool> Answered` — raised on a button tap, before the result completes.
+  The host closes itself and then completes.
+- `Answer(bool accepted)` — records the answer without completing `Result`.
+- `Complete()` — completes `Result` with the recorded answer, or No when nothing was
+  recorded. Idempotent, so a dismissal arriving after a tap cannot overwrite the answer or
+  complete the task twice.
+- `CompleteIfUnanswered()` — completes with No only when nothing was recorded.
+- `ShowTitle` — the popup keeps the view's title label; the page hides it because the
+  navigation bar already shows `Title`.
+
+Recording and completing are deliberately separate. A page's `OnDisappearing` fires *while*
+it is being popped, so a host that only completed at the end of the pop would record a No over
+the user's Yes. Hosts call `Answer` before closing and `Complete` after, and the dismissal
+path uses `CompleteIfUnanswered` so it can never overwrite a real tap.
+
+The view has no notion of page or popup and never closes anything itself. Dismissal belongs
+to each host.
+
+### 9.3.1 `NotificationPromptPage` — the page host
+
+`ContentPage` pushed onto the navigation stack, so it gets the platform navigation bar with
+the title (default "Notification Request") and the standard back affordance. The XAML is a
+`ScrollView` wrapping a placeholder `ContentView` named `Host`; the real view is created in
+code-behind because it takes constructor arguments that XAML cannot supply. The constructor
+accepts optional `title`, `message`, `acceptText` and `declineText`, so the same page renders
+any two-button confirmation.
+
+- `Task<bool> Result` — delegates to the view.
+- `OnAnswered` — calls `CloseAsync(accepted)`.
+- `CloseAsync` — records the answer, pops the page when it is still on the stack, then
+  completes the result. Recording before the pop matters because `OnDisappearing` runs while
+  the pop is in flight and would otherwise record a No over the user's Yes. Completing after
+  the pop means the next step of the flow never appears over a page that is still animating
+  out.
+- `OnBackButtonPressed()` — returns `true` after closing with `false`. Returning `true` is
+  required: `CloseAsync` already pops, and letting the base implementation pop as well would
   remove the host page too.
-- `OnDisappearing()` — completes with `false` if the page is left without an answer, which
-  covers dismissal routes that never raise `OnBackButtonPressed` (an iOS swipe back, for
-  example).
+- `OnDisappearing()` — calls `CompleteIfUnanswered()`, which covers dismissal routes that
+  never raise `OnBackButtonPressed` (an iOS swipe back, for example) without overwriting a
+  real tap.
 
 The page dismisses itself. The caller must not pop it: if the user had already navigated
 back, a caller-side pop would remove the host page.
+
+### 9.3.2 `NotificationPromptPopup` — the popup host
+
+`NotificationPromptPopup` derives from `CommunityToolkit.Maui.Views.Popup<bool>`. It sets
+`Content` to the shared view, so it renders identically to the page, and returns the answer by
+calling `CloseAsync(accepted)` — the generic argument is what carries the result back to the
+caller. Tapping outside is allowed and resolves to No, matching the page's back button. There
+is no XAML file: the popup contributes only hosting, not layout.
+
+Because an outside tap closes the popup without raising `Answered`, the popup also handles
+`Closed` and calls `CompleteIfUnanswered()`. Without that the view's result task would never
+complete on an outside tap, and the caller would wait forever. The handler only fills in a No,
+so it cannot overwrite a real tap.
+
+### 9.3.3 `NotificationPromptPresenter` — choosing the presentation
+
+`INotificationPromptPresenter.ShowAsync(presentation, cancellationToken)` returns `true` for
+Yes, `false` for No or any dismissal, and `null` when there is no visible page to host the
+prompt. `NotificationPromptPresentation` is `Page` or `Popup`.
+
+The `null` case is what lets the permission flow return `Unavailable` instead of waiting on a
+prompt that can never appear. For the popup path the presenter checks
+`WasDismissedByTappingOutsideOfPopup` **before** reading `Result`, because
+`IPopupResult<bool>.Result` throws when the popup was dismissed without a result — `bool` is
+not nullable, so there is no value to return.
+
+The Home screen has a "Prompt presentation" card with **Show prompt as page** and **Show
+prompt as popup** buttons, so both hosts can be compared side by side. The permission flow
+itself uses the page.
 
 ### 9.4 `NotificationPreferencesView.xaml`
 
@@ -1271,7 +1331,8 @@ User taps "Enable notifications" (HomePage)
   -> HomeViewModel.RequestPermissionAsync
        -> PushPermissionFlowService.RequestPermissionWithSoftPromptAsync(showPreferencesOnGrant: true)
             1. resolve the visible page; none -> PushPermissionOutcome.Unavailable
-            2. prompt page: PushAsync(NotificationSoftPromptPage)
+            2. prompt: INotificationPromptPresenter.ShowAsync(Page)
+               PushAsync(NotificationPromptPage) hosting NotificationPromptView
                  default title "Notification Request", message
                  "Allow Bansoft to send notification for updates", Yes / No buttons
                  "No" / back / dismissed -> PushPermissionOutcome.SoftPromptDeclined (OS never asked)

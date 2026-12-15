@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using PushNotification.App.Models;
 using PushNotification.App.Services;
 using PushNotification.App.Services.Notifications;
+using PushNotification.App.Views;
 
 namespace PushNotification.App.ViewModels;
 
@@ -17,6 +18,7 @@ public sealed class HomeViewModel : BaseViewModel
     private readonly IPushNotificationService _pushNotificationService;
     private readonly INotificationPermissionService _permissionService;
     private readonly IPushPermissionFlowService _permissionFlow;
+    private readonly INotificationPromptPresenter _promptPresenter;
     private readonly ILogger<HomeViewModel> _logger;
 
     public HomeViewModel(
@@ -24,12 +26,14 @@ public sealed class HomeViewModel : BaseViewModel
         IPushNotificationService pushNotificationService,
         INotificationPermissionService permissionService,
         IPushPermissionFlowService permissionFlow,
+        INotificationPromptPresenter promptPresenter,
         ILogger<HomeViewModel> logger)
     {
         _coordinator = coordinator;
         _pushNotificationService = pushNotificationService;
         _permissionService = permissionService;
         _permissionFlow = permissionFlow;
+        _promptPresenter = promptPresenter;
         _logger = logger;
 
         _pushNotificationService.MessageReceived += OnMessageReceived;
@@ -37,6 +41,8 @@ public sealed class HomeViewModel : BaseViewModel
 
         RequestPermissionCommand = new Command(async () => await RequestPermissionAsync());
         RefreshCommand = new Command(async () => await RefreshAsync());
+        ShowPromptAsPageCommand = new Command(async () => await ShowPromptAsync(NotificationPromptPresentation.Page));
+        ShowPromptAsPopupCommand = new Command(async () => await ShowPromptAsync(NotificationPromptPresentation.Popup));
     }
 
     public ObservableCollection<PushMessage> ReceivedMessages { get; } = new();
@@ -48,6 +54,12 @@ public sealed class HomeViewModel : BaseViewModel
     public ICommand RequestPermissionCommand { get; }
 
     public ICommand RefreshCommand { get; }
+
+    /// <summary>Shows the prompt as a full page, to compare the two presentations.</summary>
+    public ICommand ShowPromptAsPageCommand { get; }
+
+    /// <summary>Shows the prompt as a CommunityToolkit popup, to compare the two presentations.</summary>
+    public ICommand ShowPromptAsPopupCommand { get; }
 
     private string _permissionStatus = "Unknown";
 
@@ -101,6 +113,41 @@ public sealed class HomeViewModel : BaseViewModel
         {
             _logger.LogError(ex, "Failed to run the push permission flow.");
             StatusMessage = "Could not request notification permission.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Shows the prompt in the requested presentation and reports the answer. Used by the two
+    /// Home screen buttons so the page and popup hosts can be compared side by side.
+    /// </summary>
+    private async Task ShowPromptAsync(NotificationPromptPresentation presentation)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        try
+        {
+            IsBusy = true;
+
+            var answer = await _promptPresenter.ShowAsync(presentation).ConfigureAwait(true);
+
+            StatusMessage = answer switch
+            {
+                null => "No visible page to host the prompt.",
+                true => $"Prompt shown as {presentation}: Yes.",
+                false => $"Prompt shown as {presentation}: No."
+            };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to show the prompt as {Presentation}.", presentation);
+            StatusMessage = "Could not show the prompt.";
         }
         finally
         {

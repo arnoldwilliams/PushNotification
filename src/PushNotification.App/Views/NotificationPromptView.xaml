@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="PushNotification.App.Views.NotificationPromptView">
+
+    <VerticalStackLayout Padding="24"
+                         Spacing="20"
+                         MaximumWidthRequest="560">
+
+        <Label x:Name="TitleLabel"
+               Text="Notification Request"
+               FontSize="20"
+               FontAttributes="Bold" />
+
+        <Label x:Name="MessageLabel"
+               Text="Allow Bansoft to send notification for updates"
+               FontSize="16"
+               LineBreakMode="WordWrap" />
+
+        <Label Text="You can change which topics you receive later in the notification preferences."
+               FontSize="13"
+               TextColor="{AppThemeBinding Light=#5A5A5A, Dark=#B8B8B8}" />
+
+        <VerticalStackLayout Spacing="12" Margin="0,8,0,0">
+            <Button x:Name="AcceptButton"
+                    Text="Yes"
+                    Clicked="OnAcceptClicked" />
+            <Button x:Name="DeclineButton"
+                    Text="No"
+                    Clicked="OnDeclineClicked" />
+        </VerticalStackLayout>
+
+    </VerticalStackLayout>
+
+</ContentView>

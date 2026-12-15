@@ -42,17 +42,20 @@ public sealed class PushPermissionFlowService : IPushPermissionFlowService
     private readonly INotificationPermissionService _permissionService;
     private readonly IPushRegistrationCoordinator _coordinator;
     private readonly INotificationPreferencesDialogService _preferencesDialog;
+    private readonly INotificationPromptPresenter _promptPresenter;
     private readonly ILogger<PushPermissionFlowService> _logger;
 
     public PushPermissionFlowService(
         INotificationPermissionService permissionService,
         IPushRegistrationCoordinator coordinator,
         INotificationPreferencesDialogService preferencesDialog,
+        INotificationPromptPresenter promptPresenter,
         ILogger<PushPermissionFlowService> logger)
     {
         _permissionService = permissionService;
         _coordinator = coordinator;
         _preferencesDialog = preferencesDialog;
+        _promptPresenter = promptPresenter;
         _logger = logger;
     }
 
@@ -60,18 +63,20 @@ public sealed class PushPermissionFlowService : IPushPermissionFlowService
         bool showPreferencesOnGrant = true,
         CancellationToken cancellationToken = default)
     {
-        var page = Application.Current?.Windows.FirstOrDefault()?.Page;
-        if (page is null)
+        // 1. In-app prompt. Nothing is asked of the operating system yet.
+        var agrees = await _promptPresenter
+            .ShowAsync(NotificationPromptPresentation.Page, cancellationToken)
+            .ConfigureAwait(true);
+
+        if (agrees is null)
         {
-            _logger.LogWarning("No visible page available to host the soft prompt.");
+            _logger.LogWarning("No visible page available to host the prompt.");
             return new PushPermissionFlowResult(PushPermissionOutcome.Unavailable, NotificationPermissionStatus.Unknown, null);
         }
 
-        // 1. In-app soft prompt. Nothing is asked of the operating system yet.
-        var agrees = await ShowSoftPromptAsync(page).ConfigureAwait(true);
-        if (!agrees)
+        if (!agrees.Value)
         {
-            _logger.LogInformation("The user declined or dismissed the soft prompt.");
+            _logger.LogInformation("The user declined or dismissed the prompt.");
             return new PushPermissionFlowResult(PushPermissionOutcome.SoftPromptDeclined, NotificationPermissionStatus.NotRequested, null);
         }
 
@@ -92,19 +97,5 @@ public sealed class PushPermissionFlowService : IPushPermissionFlowService
         }
 
         return new PushPermissionFlowResult(PushPermissionOutcome.OsPermissionGranted, status, registration);
-    }
-
-    /// <summary>
-    /// Pushes the customisable prompt page and waits for the user's answer. Returns true only
-    /// when the user taps Yes. The page dismisses itself once answered, so the caller does not
-    /// pop: a pop here would remove the host page if the user had already navigated back.
-    /// </summary>
-    private static async Task<bool> ShowSoftPromptAsync(Page page)
-    {
-        var prompt = new NotificationSoftPromptPage();
-
-        await MainThread.InvokeOnMainThreadAsync(() => page.Navigation.PushAsync(prompt)).ConfigureAwait(true);
-
-        return await prompt.Result.ConfigureAwait(true);
     }
 }

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using CommunityToolkit.Maui;
 using PushNotification.App.Configuration;
 using PushNotification.App.Services;
 using PushNotification.App.Services.Api;
@@ -17,6 +18,7 @@ public static class MauiProgram
         var builder = MauiApp.CreateBuilder();
         builder
             .UseMauiApp<App>()
+            .UseMauiCommunityToolkit()
             .ConfigureFonts(fonts =>
             {
                 fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
@@ -60,6 +62,7 @@ public static class MauiProgram
         services.AddSingleton<IPushRegistrationCoordinator, PushRegistrationCoordinator>();
         services.AddSingleton<IPushPermissionFlowService, PushPermissionFlowService>();
         services.AddSingleton<INotificationPreferencesDialogService, NotificationPreferencesDialogService>();
+        services.AddSingleton<INotificationPromptPresenter, NotificationPromptPresenter>();
 
         services.AddSingleton<AppShell>();
         services.AddSingleton<HomeViewModel>();
