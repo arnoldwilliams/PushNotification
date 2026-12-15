@@ -25,12 +25,14 @@ method-level reference of every type, member, binding and process, see
 
 ## What the sample shows
 
-- A guided permission flow started from the Home screen: a customisable prompt page
+- A guided permission flow started from the Home screen: a customisable prompt
   (title "Notification Request", message "Allow Bansoft to send notification for updates",
-  with Yes and No buttons) is pushed as a normal page and asks the user to allow
-  notifications, the operating system dialog
+  with Yes and No buttons) asks the user to allow notifications, the operating system dialog
   appears only after the user taps Yes, and the notification preference view opens as a popup
   once the permission is granted.
+- One prompt implementation, two presentations. The prompt is a `ContentView` hosted both as a
+  full page and as a CommunityToolkit popup. The Home screen has a **Show prompt as page** and
+  a **Show prompt as popup** button so the two hosts can be compared side by side.
 - FCM registration and message handling on Android, including the runtime
   `POST_NOTIFICATIONS` permission introduced in Android 13.
 - APNs registration, foreground presentation and tap handling on iOS.
@@ -53,10 +55,11 @@ src/PushNotification.App/
     Preferences/            Topic opt-in persistence and subscription sync
     DeviceInfoProvider.cs   Builds the installation snapshot
     PushRegistrationCoordinator.cs
-    PushPermissionFlowService.cs  Prompt page -> OS prompt -> preference popup
+    PushPermissionFlowService.cs  Prompt -> OS prompt -> preference popup
   ViewModels/               MVVM view models
   Views/                    Home, Notification preferences (shared view, tab host and popup),
-                            Device info pages
+                            Notification prompt (shared view, page host, popup host,
+                            presenter), Device info pages
   Platforms/
     Android/                FCM service, permission handling, message mapping
     iOS/                    APNs AppDelegate, permission handling
@@ -68,6 +71,7 @@ src/PushNotification.App/
 ### Prerequisites
 
 - .NET 10 SDK with the MAUI workload (`dotnet workload install maui`).
+- `CommunityToolkit.Maui` 16.0.0 (restored automatically; it supplies the popup host).
 - Android: JDK 17, the Android SDK, and an emulator or device with Google Play services.
 - iOS: macOS with Xcode 16 or later and a provisioning profile that enables push.
 
@@ -131,18 +135,22 @@ overridden with an environment variable prefixed with `PUSH_`, for example
 1. `MauiProgram` registers the shared services and, per platform, the push and permission
    implementations.
 2. Tapping "Enable notifications" on the Home screen runs `PushPermissionFlowService`. It
-   shows a customisable prompt page (`NotificationSoftPromptPage`) with Yes and No
-   buttons, pushed onto the navigation stack. Only when the user taps Yes does it call
-   `INotificationPermissionService.RequestAsync` to show the operating system dialog. Once
-   permission is granted it registers the device and opens the notification preference view
-   as a popup.
-3. `PushRegistrationCoordinator.RegisterAsync` reads the permission, initializes the push
+   shows a customisable prompt (`NotificationPromptView`) with Yes and No buttons. Only when
+   the user taps Yes does it call `INotificationPermissionService.RequestAsync` to show the
+   operating system dialog. Once permission is granted it registers the device and opens the
+   notification preference view as a popup.
+3. The prompt is defined once, as a `ContentView`, and hosted two ways: as a full page
+   (`NotificationPromptPage`, pushed onto the navigation stack) and as a CommunityToolkit
+   popup (`NotificationPromptPopup`). The Home screen has a "Prompt presentation" card with
+   **Show prompt as page** and **Show prompt as popup** buttons so the two hosts can be
+   compared side by side. The permission flow uses the page.
+4. `PushRegistrationCoordinator.RegisterAsync` reads the permission, initializes the push
    provider, reads the device token and calls the backend.
-4. Android token refreshes arrive through `AppFirebaseMessagingService`, which forwards
+5. Android token refreshes arrive through `AppFirebaseMessagingService`, which forwards
    them to `FirebasePushBridge` and then to the singleton push service.
-5. iOS device tokens and notification callbacks arrive in `AppDelegate`, which forwards
+6. iOS device tokens and notification callbacks arrive in `AppDelegate`, which forwards
    them to `ApplePushBridge`.
-6. `NotificationPreferencesService` stores each topic opt-in in `IPreferences`, updates
+7. `NotificationPreferencesService` stores each topic opt-in in `IPreferences`, updates
    the provider subscription and syncs the choice with the backend.
 
 ## Backend contract
